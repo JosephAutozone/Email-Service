@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from email_validation import validate_recipients, validate_attachments
+from finance_email_service.email_validation import validate_recipients, validate_attachments
 
 class Tests(unittest.TestCase):
     def test_valid(self):

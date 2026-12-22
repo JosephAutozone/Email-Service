@@ -1,1 +1,1 @@
-pywin32>=306,<400
+pywin32>=306,<400; sys_platform == "win32"

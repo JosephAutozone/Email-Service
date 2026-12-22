@@ -1,25 +1,32 @@
-# Email Service V1.1
+# Finance Email Service V1.4
 
-Windows, Python 3.11, Outlook Classic. Preserves the existing user profiles under `%LOCALAPPDATA%\FinanceEmailService\profiles\<profile>`.
+Standalone Python library, **not Setup Manager**. Public integration API: `check_configuration(profile_id)`, `configure(profile_id, project_name)`, `send_email(profile_id, variables=..., attachments=..., dry_run=True)`.
 
-1. `py -3.11 -m pip install -r requirements.txt`
-2. `py -3.11 -m unittest -v test_validation.py`
-3. `py -3.11 email_service.py --profile prueba_correo --attachment "C:\test\sample.xlsx" --attachment "C:\test\sample.pdf"` (DRY RUN, no email)
-4. Check recipients and file contents; then with Outlook Classic running, send ONCE: `py -3.11 email_service.py --profile prueba_correo --send --attachment "C:\test\sample.xlsx" --attachment "C:\test\sample.pdf"`
-5. Confirm both attachments open at the receiving mailbox. Do not resend merely because Sent Items is delayed.
+## Architecture
+- `finance_email_service/api.py`: supported public API for applications and future Setup Manager.
+- `finance_email_service/email_service.py`: legacy Outlook COM engine and CLI.
+- `finance_email_service/profile_gui.py`: profile editor; in project mode profile selector is locked.
+- `finance_email_service/email_validation.py`: preflight validation.
+- `finance_email_service/manifest_adapter.py`: compatibility adapter for the V1.3 `--project` CLI. **Future Setup Manager owns manifests**, not Email Service.
+- `email_service.py`: backwards-compatible CLI entrypoint.
 
-Limits: 50 recipients, 10 attachments, 20 MiB each, 25 MiB total. Allowed extensions: xlsx, xlsm, xls, csv, pdf, txt, docx, pptx, zip. Extension checking is not malware scanning or classification. Keep sensitive finance data out of test attachments. The UI still saves JSON/TXT internally and can be reopened with `--configure`. No email is sent during setup even with `--send`.
+## Install / tests
+From this folder, run `py -3.11 -m pip install -r requirements.txt` and `py -3.11 -m unittest discover -s tests -v`.
 
-`FOUND_IN_SENT` is not delivery confirmation; `NOT_VERIFIED` does not mean the send failed. No automatic retry. No concurrency or duplicate prevention yet; supervised testing only.
+## CLI compatibility (V1.3)
+- `py -3.11 email_service.py --project path\to\project_manifest.json --check`
+- `py -3.11 email_service.py --project path\to\project_manifest.json --setup`
+- `py -3.11 email_service.py --profile prueba_correo` (DRY RUN)
+- `py -3.11 email_service.py --profile prueba_correo --send --attachment "C:\test\sample.xlsx"` (REAL SEND)
 
-## V1.2 - GUI de perfiles
+## Integration example (Python)
+Import `from finance_email_service import check_configuration, configure, send_email`. The application chooses a fixed profile ID, checks it, invokes `configure` only in interactive setup, and uses `send_email(..., dry_run=False)` only after explicit business authorization. Do not silently retry `NOT_VERIFIED` or `ERROR_UNCERTAIN`.
 
-Abrir administrador: `py -3.11 email_service.py --manage --profile prueba_correo`
+Profiles remain at `%LOCALAPPDATA%\FinanceEmailService\profiles\<profile_id>` and V1.2/V1.3 configurations are compatible. No migration or deletion is performed.
 
-- **Abrir perfil** carga los datos del perfil elegido.
-- **Nuevo** permite crear otro perfil escribiendo un nombre nuevo (letras, números, `_` o `-`).
-- **Destinatarios / Mensaje / Vista previa** son pestañas; la vista previa no envía.
-- **Guardar configuración** actualiza los mismos JSON y TXT de V1.1.
-- **Cerrar** no envía nada. Para enviar se sigue usando `--send` en la automatización.
-
-La ventana se abre automáticamente si faltan los archivos del perfil. Esta versión no incluye selector de adjuntos en la GUI: los adjuntos siguen siendo definidos por cada proceso mediante `--attachment`. No se realizaron pruebas de interfaz en Windows; probar antes de distribuir.
+## Scope and limitations
+- Dependency installation, project manifests, installer packaging and cross-module orchestration belong to the future **Setup Manager repository**.
+- Email Service handles profiles, templates, validation, Outlook COM and logs.
+- This release has no HTML editor, variable registry, concurrent-send locking or guaranteed exactly-once delivery.
+- `FOUND_IN_SENT` is not proof of recipient delivery. Windows GUI and Outlook sending must be validated on your machine.
+- Profiles use per-file atomic writes, not an atomic multi-file transaction.

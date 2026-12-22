@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "variables": [
+    {"name": "report_date", "description": "Fecha de generación del reporte", "example": "12/18/2026"},
+    {"name": "fiscal_period", "description": "Periodo fiscal", "example": "P4"},
+    {"name": "fiscal_year", "description": "Año fiscal", "example": "2027"}
+  ]
+}

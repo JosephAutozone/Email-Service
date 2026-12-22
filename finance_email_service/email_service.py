@@ -53,9 +53,9 @@ def atomic_write(path, content):
         temp.unlink(missing_ok=True)
 
 
-def setup_gui(folder, locked=False, project_name=None):
+def setup_gui(folder, locked=False, project_name=None, registry=None):
     from .profile_gui import open_manager
-    return open_manager(folder, profile_dir, validate_settings, atomic_write, locked=locked, project_name=project_name)
+    return open_manager(folder, profile_dir, validate_settings, atomic_write, locked=locked, project_name=project_name, registry=registry)
 
 
 def load_profile(folder):
@@ -140,6 +140,7 @@ def main():
     parser.add_argument('--send', action='store_true', help='Actually send via Outlook Classic')
     parser.add_argument('--attachment', action='append', default=[], help='File to attach (repeatable)')
     parser.add_argument('--vars', help='JSON file containing template variable values')
+    parser.add_argument('--variables-registry', help='Developer-owned JSON registry for template variables')
     parser.add_argument('--timeout', type=int, default=120)
     args = parser.parse_args()
     project_name = None
@@ -160,7 +161,9 @@ def main():
         print(f'{project_name}: ' + ('READY' if ready else 'SETUP_REQUIRED'))
         return 0 if ready else 5
     if args.setup:
-        setup_gui(folder, locked=True, project_name=project_name)
+        from .variables import load_registry
+        registry = load_registry(args.variables_registry)
+        setup_gui(folder, locked=True, project_name=project_name, registry=registry)
         from .manifest_adapter import profile_ready
         ready = profile_ready(folder, load_profile)
         print('READY' if ready else 'SETUP_REQUIRED')
@@ -171,7 +174,9 @@ def main():
             print('SETUP_REQUIRED: Run --project <manifest> --setup before sending.', file=sys.stderr)
             return 5
     if args.configure or args.manage or not all((folder / n).is_file() for n in required):
-        if not setup_gui(folder, locked=locked, project_name=project_name):
+        from .variables import load_registry
+        registry = load_registry(args.variables_registry)
+        if not setup_gui(folder, locked=locked, project_name=project_name, registry=registry):
             print('Profile setup was cancelled or incomplete; no email sent.', file=sys.stderr)
             return 2
         print(f'Profile saved: {folder}. No email sent during setup.')
@@ -182,6 +187,8 @@ def main():
         values = json.loads(Path(args.vars).read_text(encoding='utf-8'))
         if not isinstance(values, dict):
             raise ValueError('--vars must contain a JSON object.')
+    from .variables import load_registry, validate_templates
+    validate_templates(subject, body, load_registry(args.variables_registry), values)
     subject, body = render(subject, values), render(body, values)
     validate_settings(cfg['sender'], cfg['to'], cfg['cc'], cfg['bcc'], subject, body)
     attachments = validate_attachments(args.attachment)

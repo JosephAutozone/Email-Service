@@ -5,10 +5,10 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 
-def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, locked=False, project_name=None):
+def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, locked=False, project_name=None, registry=None):
     root = tk.Tk()
     root.title(f'{project_name} | Configuración de correo' if project_name else 'Finance Email Service | Configuración')
-    root.geometry('850x720')
+    root.geometry('900x700')
     root.minsize(620, 560)
     root.configure(bg='#f3f6fa')
     style = ttk.Style(root)
@@ -36,8 +36,11 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
     refresh()
     if locked:
         combo.configure(state='disabled')
+    # Reserve the bottom action area BEFORE allocating expandable tab space.
+    footer = ttk.Frame(container)
+    footer.pack(side='bottom', fill='x', pady=(8, 0))
     notebook = ttk.Notebook(container)
-    notebook.pack(fill='both', expand=True)
+    notebook.pack(side='top', fill='both', expand=True)
     people = ttk.Frame(notebook, padding=14)
     content = ttk.Frame(notebook, padding=14)
     preview = ttk.Frame(notebook, padding=14)
@@ -55,13 +58,40 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
     subject = ttk.Entry(content)
     subject.pack(fill='x', pady=(0, 14))
     ttk.Label(content, text='Cuerpo del mensaje (texto plano)').pack(anchor='w')
-    body = tk.Text(content, height=14, wrap='word', undo=True)
+    body = tk.Text(content, height=8, wrap='word', undo=True)
     body.pack(fill='both', expand=True)
-    ttk.Label(content, text='Puedes usar variables como {report_date}; el proceso debe proporcionar su valor.').pack(anchor='w', pady=7)
+    ttk.Label(content, text='Variables disponibles para este proceso:').pack(anchor='w', pady=(10, 2))
+    variables_frame = ttk.Frame(content)
+    variables_frame.pack(fill='x')
+    variable_list = tk.Listbox(variables_frame, height=3, exportselection=False)
+    variable_list.pack(side='left', fill='x', expand=True)
+    variable_help = ttk.Label(content, text='Selecciona una variable para ver su descripción.', wraplength=680)
+    variable_help.pack(anchor='w', pady=5)
+    names = list(registry or {})
+    for name in names:
+        variable_list.insert('end', '{' + name + '}')
+    def selected_variable(event=None):
+        selection = variable_list.curselection()
+        if not selection:
+            return None
+        name = names[selection[0]]
+        meta = registry[name]
+        variable_help.configure(text=f"{meta['description']} | Ejemplo: {meta['example']}")
+        return name
+    variable_list.bind('<<ListboxSelect>>', selected_variable)
+    def insert_variable():
+        name = selected_variable()
+        if not name:
+            return
+        body.insert('insert', '{' + name + '}')
+        body.focus_set()
+    ttk.Button(variables_frame, text='Insertar variable', command=insert_variable).pack(side='left', padx=8)
+    if registry is None:
+        variable_help.configure(text='Este proyecto todavía no proporciona un catálogo de variables.')
     preview_box = tk.Text(preview, wrap='word', state='disabled')
     preview_box.pack(fill='both', expand=True)
     status = tk.StringVar(value='Selecciona un perfil o crea uno nuevo.')
-    ttk.Label(container, textvariable=status).pack(anchor='w', pady=8)
+    ttk.Label(footer, textvariable=status).pack(anchor='w', pady=(0, 6))
     def folder():
         return profile_dir(profile.get().strip())
     def addresses(key):
@@ -110,6 +140,8 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
         try:
             cfg, subj, msg = values()
             validate_settings(cfg['sender'],cfg['to'],cfg['cc'],cfg['bcc'],subj,msg)
+            from .variables import validate_templates
+            validate_templates(subj, msg, registry)
             text = (f"DE: {cfg['sender']}\nPARA: {'; '.join(cfg['to'])}\nCC: {'; '.join(cfg['cc'])}\nBCC: {len(cfg['bcc'])} destinatario(s) ocultos\n\nASUNTO: {subj}\n\n{msg}")
             preview_box.configure(state='normal')
             preview_box.delete('1.0','end')
@@ -123,6 +155,8 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
         try:
             cfg, subj, msg = values()
             validate_settings(cfg['sender'],cfg['to'],cfg['cc'],cfg['bcc'],subj,msg)
+            from .variables import validate_templates
+            validate_templates(subj, msg, registry)
             path = folder()
             cfg['schema_version'] = 1
             atomic_write(path/'subject.txt',subj+'\n')
@@ -136,7 +170,7 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
     if not locked:
         ttk.Button(toolbar,text='Abrir perfil',command=load).pack(side='left',padx=4)
         ttk.Button(toolbar,text='Nuevo',command=create).pack(side='left',padx=4)
-    buttons = ttk.Frame(container)
+    buttons = ttk.Frame(footer)
     buttons.pack(fill='x')
     ttk.Button(buttons,text='Vista previa',command=show_preview).pack(side='left')
     ttk.Button(buttons,text='Guardar configuración',command=save).pack(side='right')

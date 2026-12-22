@@ -7,6 +7,7 @@ import uuid
 from .email_service import (profile_dir, load_profile, setup_gui, render,
                             validate_settings, send_outlook, log_event)
 from .email_validation import validate_attachments
+from .variables import load_registry, validate_templates
 
 @dataclass(frozen=True)
 class EmailResult:
@@ -25,7 +26,7 @@ def check_configuration(profile_id: str) -> bool:
         return False
 
 
-def configure(profile_id: str, project_name: str) -> bool:
+def configure(profile_id: str, project_name: str, *, variable_registry=None) -> bool:
     """Open locked profile editor. Returns whether profile is valid afterwards.
 
     Must be called from an interactive Windows desktop session.
@@ -33,12 +34,13 @@ def configure(profile_id: str, project_name: str) -> bool:
     if not isinstance(project_name, str) or not project_name.strip():
         raise ValueError('project_name is required.')
     folder = profile_dir(profile_id)
-    setup_gui(folder, locked=True, project_name=project_name)
+    registry = load_registry(variable_registry)
+    setup_gui(folder, locked=True, project_name=project_name, registry=registry)
     return check_configuration(profile_id)
 
 
 def send_email(profile_id: str, *, variables=None, attachments=(), dry_run=True,
-               timeout=120) -> EmailResult:
+               timeout=120, variable_registry=None) -> EmailResult:
     """Send only when dry_run=False. Never retries an uncertain send.
 
     The consuming app must authorize recipients and decide when sending is allowed.
@@ -48,6 +50,8 @@ def send_email(profile_id: str, *, variables=None, attachments=(), dry_run=True,
     values = {} if variables is None else variables
     if not isinstance(values, dict):
         raise ValueError('variables must be a dict.')
+    registry = load_registry(variable_registry)
+    validate_templates(subject, body, registry, values)
     subject, body = render(subject, values), render(body, values)
     validate_settings(cfg['sender'], cfg['to'], cfg['cc'], cfg['bcc'], subject, body)
     files = validate_attachments(list(attachments))

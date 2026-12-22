@@ -5,9 +5,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 
-def open_manager(initial_folder, profile_dir, validate_settings, atomic_write):
+def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, locked=False, project_name=None):
     root = tk.Tk()
-    root.title('Finance Email Service | Configuración')
+    root.title(f'{project_name} | Configuración de correo' if project_name else 'Finance Email Service | Configuración')
     root.geometry('850x720')
     root.minsize(620, 560)
     root.configure(bg='#f3f6fa')
@@ -34,6 +34,8 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write):
     def refresh():
         combo['values'] = profiles()
     refresh()
+    if locked:
+        combo.configure(state='disabled')
     notebook = ttk.Notebook(container)
     notebook.pack(fill='both', expand=True)
     people = ttk.Frame(notebook, padding=14)
@@ -131,8 +133,9 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write):
             messagebox.showinfo('Configuración guardada','Perfil guardado correctamente. No se envió ningún correo.',parent=root)
         except Exception as exc:
             messagebox.showerror('No se pudo guardar',str(exc),parent=root)
-    ttk.Button(toolbar,text='Abrir perfil',command=load).pack(side='left',padx=4)
-    ttk.Button(toolbar,text='Nuevo',command=create).pack(side='left',padx=4)
+    if not locked:
+        ttk.Button(toolbar,text='Abrir perfil',command=load).pack(side='left',padx=4)
+        ttk.Button(toolbar,text='Nuevo',command=create).pack(side='left',padx=4)
     buttons = ttk.Frame(container)
     buttons.pack(fill='x')
     ttk.Button(buttons,text='Vista previa',command=show_preview).pack(side='left')

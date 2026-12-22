@@ -53,9 +53,9 @@ def atomic_write(path, content):
         temp.unlink(missing_ok=True)
 
 
-def setup_gui(folder):
+def setup_gui(folder, locked=False, project_name=None):
     from profile_gui import open_manager
-    return open_manager(folder, profile_dir, validate_settings, atomic_write)
+    return open_manager(folder, profile_dir, validate_settings, atomic_write, locked=locked, project_name=project_name)
 
 
 def load_profile(folder):
@@ -132,6 +132,9 @@ def send_outlook(cfg, subject, body, attachments, timeout):
 def main():
     parser = argparse.ArgumentParser(description='Reusable Outlook Classic email service')
     parser.add_argument('--profile', default='default')
+    parser.add_argument('--project', help='Path to project_manifest.json; locks profile to project')
+    parser.add_argument('--setup', action='store_true', help='Configure project profile; never sends')
+    parser.add_argument('--check', action='store_true', help='Check project profile without GUI or sending')
     parser.add_argument('--configure', action='store_true', help='Open the profile editor')
     parser.add_argument('--manage', action='store_true', help='Manage profiles without sending')
     parser.add_argument('--send', action='store_true', help='Actually send via Outlook Classic')
@@ -139,10 +142,36 @@ def main():
     parser.add_argument('--vars', help='JSON file containing template variable values')
     parser.add_argument('--timeout', type=int, default=120)
     args = parser.parse_args()
-    folder = profile_dir(args.profile)
+    project_name = None
+    locked = False
+    selected_profile = args.profile
+    if args.project:
+        from project_setup import read_manifest
+        manifest, selected_profile = read_manifest(args.project)
+        project_name = manifest['project_name']
+        locked = True
+    elif args.setup or args.check:
+        parser.error('--setup and --check require --project')
+    folder = profile_dir(selected_profile)
     required = (CONFIG_NAME, SUBJECT_NAME, BODY_NAME)
+    if args.check:
+        from project_setup import profile_ready
+        ready = profile_ready(folder, load_profile)
+        print(f'{project_name}: ' + ('READY' if ready else 'SETUP_REQUIRED'))
+        return 0 if ready else 5
+    if args.setup:
+        setup_gui(folder, locked=True, project_name=project_name)
+        from project_setup import profile_ready
+        ready = profile_ready(folder, load_profile)
+        print('READY' if ready else 'SETUP_REQUIRED')
+        return 0 if ready else 5
+    if locked and not args.configure and not args.manage:
+        from project_setup import profile_ready
+        if not profile_ready(folder, load_profile):
+            print('SETUP_REQUIRED: Run --project <manifest> --setup before sending.', file=sys.stderr)
+            return 5
     if args.configure or args.manage or not all((folder / n).is_file() for n in required):
-        if not setup_gui(folder):
+        if not setup_gui(folder, locked=locked, project_name=project_name):
             print('Profile setup was cancelled or incomplete; no email sent.', file=sys.stderr)
             return 2
         print(f'Profile saved: {folder}. No email sent during setup.')

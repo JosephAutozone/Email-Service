@@ -88,7 +88,7 @@ def log_event(folder, event):
         f.write(json.dumps(event, ensure_ascii=False) + '\n')
 
 
-def send_outlook(cfg, subject, body, attachments, timeout):
+def send_outlook(cfg, subject, body, attachments, timeout, html_body=None):
     import win32com.client as win32
     outlook = win32.Dispatch('Outlook.Application')
     session = outlook.GetNamespace('MAPI')
@@ -105,6 +105,8 @@ def send_outlook(cfg, subject, body, attachments, timeout):
     mail.BCC = '; '.join(cfg['bcc'])
     mail.Subject = subject
     mail.Body = body
+    if html_body is not None:
+        mail.HTMLBody = html_body
     for path in attachments:
         mail.Attachments.Add(str(path))
     mail.Save()
@@ -189,6 +191,14 @@ def main():
             raise ValueError('--vars must contain a JSON object.')
     from .variables import load_registry, validate_templates
     validate_templates(subject, body, load_registry(args.variables_registry), values)
+    html_body = None
+    rich_file=folder/'body_rich.json'
+    if rich_file.exists():
+        from . import rich_text
+        runs=rich_text.load(rich_file)
+        if rich_text.plain(runs)!=body:
+            raise ValueError('Rich/plain body mismatch. No email sent.')
+        html_body=rich_text.render(runs,values,load_registry(args.variables_registry))
     subject, body = render(subject, values), render(body, values)
     validate_settings(cfg['sender'], cfg['to'], cfg['cc'], cfg['bcc'], subject, body)
     attachments = validate_attachments(args.attachment)
@@ -209,7 +219,7 @@ def main():
     # Persist intent before Send to avoid silently losing ambiguous attempts.
     log_event(folder, event)
     try:
-        status = send_outlook(cfg, unique_subject, body, attachments, max(2, min(args.timeout, 600)))
+        status = send_outlook(cfg, unique_subject, body, attachments, max(2, min(args.timeout, 600)), html_body=html_body)
         event['status'] = status
         log_event(folder, event)
         print(f'{status}: {operation_id}')

@@ -52,6 +52,14 @@ def send_email(profile_id: str, *, variables=None, attachments=(), dry_run=True,
         raise ValueError('variables must be a dict.')
     registry = load_registry(variable_registry)
     validate_templates(subject, body, registry, values)
+    html_body=None
+    rich_file=folder/'body_rich.json'
+    if rich_file.exists():
+        from . import rich_text
+        runs=rich_text.load(rich_file)
+        if rich_text.plain(runs)!=body:
+            raise ValueError('Rich/plain body mismatch. No email sent.')
+        html_body=rich_text.render(runs,values,registry)
     subject, body = render(subject, values), render(body, values)
     validate_settings(cfg['sender'], cfg['to'], cfg['cc'], cfg['bcc'], subject, body)
     files = validate_attachments(list(attachments))
@@ -66,7 +74,7 @@ def send_email(profile_id: str, *, variables=None, attachments=(), dry_run=True,
         return EmailResult('DRY_RUN',operation_id,'No email sent.')
     log_event(folder,event)
     try:
-        status = send_outlook(cfg,unique_subject,body,files,max(2,min(int(timeout),600)))
+        status = send_outlook(cfg,unique_subject,body,files,max(2,min(int(timeout),600)),html_body=html_body)
         event['status']=status
         log_event(folder,event)
         return EmailResult(status,operation_id)

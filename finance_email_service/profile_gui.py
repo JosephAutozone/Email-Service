@@ -3,6 +3,7 @@ import json
 import re
 import tkinter as tk
 from tkinter import ttk, messagebox
+from . import rich_text
 
 
 def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, locked=False, project_name=None, registry=None):
@@ -57,9 +58,28 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
     ttk.Label(content, text='Asunto').pack(anchor='w')
     subject = ttk.Entry(content)
     subject.pack(fill='x', pady=(0, 14))
-    ttk.Label(content, text='Cuerpo del mensaje (texto plano)').pack(anchor='w')
+    ttk.Label(content, text='Cuerpo del mensaje').pack(anchor='w')
     body = tk.Text(content, height=8, wrap='word', undo=True)
     body.pack(fill='both', expand=True)
+    for style, options in [('bold',{'weight':'bold'}),('italic',{'slant':'italic'}),('underline',{'underline':1})]:
+        from tkinter import font as tkfont
+        font=tkfont.Font(body,body.cget('font'))
+        font.configure(**options)
+        body.tag_configure(style,font=font)
+    formatbar=ttk.Frame(content)
+    formatbar.pack(before=body,fill='x',pady=4)
+    def toggle_style(style):
+        try:
+            first,last=body.index('sel.first'),body.index('sel.last')
+        except tk.TclError:
+            return
+        if style in body.tag_names(first):
+            body.tag_remove(style,first,last)
+        else:
+            body.tag_add(style,first,last)
+        body.focus_set()
+    for label, style in [('B','bold'),('I','italic'),('U','underline')]:
+        ttk.Button(formatbar,text=label,width=4,command=lambda s=style:toggle_style(s)).pack(side='left',padx=2)
     ttk.Label(content, text='Variables disponibles para este proceso:').pack(anchor='w', pady=(10, 2))
     variables_frame = ttk.Frame(content)
     variables_frame.pack(fill='x')
@@ -111,8 +131,15 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
                 value = cfg.get(key, '' if key == 'sender' else [])
                 set_entry(widget, '; '.join(value) if isinstance(value, list) else value)
             set_entry(subject, subj)
-            body.delete('1.0','end')
-            body.insert('1.0', msg)
+            rich_file=path/'body_rich.json'
+            if rich_file.exists():
+                runs=rich_text.load(rich_file)
+                if rich_text.plain(runs)!=msg:
+                    raise ValueError('Rich and plain message copies differ. No changes made.')
+                rich_text.insert(body,runs)
+            else:
+                body.delete('1.0','end')
+                body.insert('1.0', msg)
             status.set(f'Perfil cargado: {path.name}')
         except FileNotFoundError:
             clear_fields()
@@ -146,6 +173,14 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
             preview_box.configure(state='normal')
             preview_box.delete('1.0','end')
             preview_box.insert('1.0',text)
+            prefix=len(text)-len(msg)
+            for tag in rich_text.STYLES:
+                preview_box.tag_configure(tag,font=body.tag_cget(tag,'font'))
+                positions=list(body.tag_ranges(tag))
+                for j in range(0,len(positions),2):
+                    start=prefix+len(body.get('1.0',positions[j]))
+                    end=prefix+len(body.get('1.0',positions[j+1]))
+                    preview_box.tag_add(tag,f'1.0+{start}c',f'1.0+{end}c')
             preview_box.configure(state='disabled')
             notebook.select(preview)
             status.set('Vista previa local. No se envió ningún correo.')
@@ -160,7 +195,9 @@ def open_manager(initial_folder, profile_dir, validate_settings, atomic_write, l
             path = folder()
             cfg['schema_version'] = 1
             atomic_write(path/'subject.txt',subj+'\n')
+            runs=rich_text.extract(body)
             atomic_write(path/'body.txt',msg)
+            atomic_write(path/'body_rich.json',rich_text.serialize(runs))
             atomic_write(path/'email_config.json',json.dumps(cfg,indent=2,ensure_ascii=False)+'\n')
             refresh()
             status.set(f'Guardado: {path.name}. No se envió ningún correo.')

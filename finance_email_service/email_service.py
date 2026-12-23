@@ -88,7 +88,7 @@ def log_event(folder, event):
         f.write(json.dumps(event, ensure_ascii=False) + '\n')
 
 
-def send_outlook(cfg, subject, body, attachments, timeout, html_body=None):
+def send_outlook(cfg, subject, body, attachments, timeout, html_body=None, operation_id=None):
     import win32com.client as win32
     outlook = win32.Dispatch('Outlook.Application')
     session = outlook.GetNamespace('MAPI')
@@ -104,6 +104,12 @@ def send_outlook(cfg, subject, body, attachments, timeout, html_body=None):
     mail.CC = '; '.join(cfg['cc'])
     mail.BCC = '; '.join(cfg['bcc'])
     mail.Subject = subject
+    # Hidden MAPI named property. Some Outlook/Exchange configurations may not
+    # preserve it on the Sent copy; in that case return NOT_VERIFIED, never guess.
+    property_name = 'http://schemas.microsoft.com/mapi/string/{7CDA6DB4-4F3A-4DBA-AB51-7F7839B708B1}/FinanceAutomationOperationId'
+    if operation_id is None:
+        raise ValueError('operation_id is required for correlation.')
+    mail.PropertyAccessor.SetProperty(property_name, operation_id)
     mail.Body = body
     if html_body is not None:
         mail.HTMLBody = html_body
@@ -121,7 +127,7 @@ def send_outlook(cfg, subject, body, attachments, timeout, html_body=None):
                 if index >= 200:
                     break
                 try:
-                    if str(item.Subject) == subject:
+                    if str(item.PropertyAccessor.GetProperty(property_name)) == operation_id:
                         return 'FOUND_IN_SENT'
                 except Exception:
                     continue
@@ -140,6 +146,7 @@ def main():
     parser.add_argument('--configure', action='store_true', help='Open the profile editor')
     parser.add_argument('--manage', action='store_true', help='Manage profiles without sending')
     parser.add_argument('--send', action='store_true', help='Actually send via Outlook Classic')
+    parser.add_argument('--idempotency-key', help='Stable unique key for a business email operation; required with --send')
     parser.add_argument('--attachment', action='append', default=[], help='File to attach (repeatable)')
     parser.add_argument('--vars', help='JSON file containing template variable values')
     parser.add_argument('--variables-registry', help='Developer-owned JSON registry for template variables')
@@ -203,7 +210,7 @@ def main():
     validate_settings(cfg['sender'], cfg['to'], cfg['cc'], cfg['bcc'], subject, body)
     attachments = validate_attachments(args.attachment)
     operation_id = uuid.uuid4().hex
-    unique_subject = f'{subject} [Ref:{operation_id[:12]}]'
+    unique_subject = subject
     event = {'timestamp': datetime.now().astimezone().isoformat(timespec='seconds'),
              'operation_id': operation_id, 'profile': args.profile,
              'status': 'DRY_RUN' if not args.send else 'SUBMISSION_UNCERTAIN',
@@ -216,15 +223,24 @@ def main():
         print('Attachments:', ', '.join(map(str, attachments)) or '(none)')
         log_event(folder, event)
         return 0
-    # Persist intent before Send to avoid silently losing ambiguous attempts.
+    # Claim a stable key before attempting Outlook, preventing repeated sends.
+    if not args.idempotency_key:
+        raise ValueError('--send requires --idempotency-key to prevent duplicate requests.')
+    from .dedup import claim, finish
+    previous = claim(folder, args.idempotency_key, operation_id)
+    if previous:
+        print(f'DUPLICATE_BLOCKED: previous operation={previous[0]} status={previous[1]}')
+        return 6
     log_event(folder, event)
     try:
-        status = send_outlook(cfg, unique_subject, body, attachments, max(2, min(args.timeout, 600)), html_body=html_body)
+        status = send_outlook(cfg, unique_subject, body, attachments, max(2, min(args.timeout, 600)), html_body=html_body, operation_id=operation_id)
+        finish(folder, args.idempotency_key, status)
         event['status'] = status
         log_event(folder, event)
         print(f'{status}: {operation_id}')
         return 0 if status == 'FOUND_IN_SENT' else 3
     except Exception as exc:
+        finish(folder, args.idempotency_key, 'ERROR_UNCERTAIN')
         event['status'] = 'ERROR_UNCERTAIN'
         event['error_type'] = type(exc).__name__
         log_event(folder, event)

@@ -40,7 +40,7 @@ def configure(profile_id: str, project_name: str, *, variable_registry=None) -> 
 
 
 def send_email(profile_id: str, *, variables=None, attachments=(), dry_run=True,
-               timeout=120, variable_registry=None) -> EmailResult:
+               timeout=120, variable_registry=None, idempotency_key=None) -> EmailResult:
     """Send only when dry_run=False. Never retries an uncertain send.
 
     The consuming app must authorize recipients and decide when sending is allowed.
@@ -64,7 +64,7 @@ def send_email(profile_id: str, *, variables=None, attachments=(), dry_run=True,
     validate_settings(cfg['sender'], cfg['to'], cfg['cc'], cfg['bcc'], subject, body)
     files = validate_attachments(list(attachments))
     operation_id = uuid.uuid4().hex
-    unique_subject = f'{subject} [Ref:{operation_id[:12]}]'
+    unique_subject = subject
     event = {'timestamp':datetime.now().astimezone().isoformat(timespec='seconds'),
              'operation_id':operation_id,'profile':profile_id,
              'attachment_count':len(files),
@@ -72,13 +72,21 @@ def send_email(profile_id: str, *, variables=None, attachments=(), dry_run=True,
     if dry_run:
         log_event(folder,event)
         return EmailResult('DRY_RUN',operation_id,'No email sent.')
+    if idempotency_key is None:
+        raise ValueError('idempotency_key required for real sends.')
+    from .dedup import claim, finish
+    previous = claim(folder,idempotency_key,operation_id)
+    if previous:
+        return EmailResult('DUPLICATE_BLOCKED',previous[0],f'Previous status: {previous[1]}')
     log_event(folder,event)
     try:
-        status = send_outlook(cfg,unique_subject,body,files,max(2,min(int(timeout),600)),html_body=html_body)
+        status = send_outlook(cfg,unique_subject,body,files,max(2,min(int(timeout),600)),html_body=html_body,operation_id=operation_id)
+        finish(folder,idempotency_key,status)
         event['status']=status
         log_event(folder,event)
         return EmailResult(status,operation_id)
     except Exception as exc:
+        finish(folder,idempotency_key,'ERROR_UNCERTAIN')
         event['status']='ERROR_UNCERTAIN'
         event['error_type']=type(exc).__name__
         log_event(folder,event)
